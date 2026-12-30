@@ -21,7 +21,7 @@ const scenes={
  'rough-terrain':{name:'Rough terrain',duration:64,copy:'Walking and turning on uneven, leaf-covered ground.'},
  'forest-longterm':{name:'Forest longterm',duration:193,copy:'An extended forest traverse.'},
  'indoor-corridor':{name:'Indoor corridor',duration:71.366667,copy:'Walking along an indoor corridor.'},
- ramp:{name:'Ramp',duration:94.866667,copy:'Navigation along the outdoor ramp.'}
+ ramp:{name:'Ramp',duration:88,version:5,copy:'Navigation along the outdoor ramp.'}
 };
 const pairs={
  'forest-longterm':{name:'Forest longterm',duration:193},
