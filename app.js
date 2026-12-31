@@ -15,10 +15,10 @@ new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isInters
 reducedMotion.addEventListener('change',()=>{if(reducedMotion.matches)heroVideo.pause()});
 
 const scenes={
- 'narrow-maze':{name:'Narrow maze',duration:30,copy:'A narrow passage through the maze.'},
- 'obstacle-course':{name:'Obstacle course',duration:17,copy:'Navigating between obstacle pillars.'},
- 'stair-course':{name:'Stair course',duration:20,version:6,copy:'Traversing the outdoor stair course.'},
- 'rough-terrain':{name:'Rough terrain',duration:64,copy:'Walking and turning on uneven, leaf-covered ground.'},
+ 'narrow-maze':{name:'Narrow maze',duration:30,version:7,light:4,copy:'A narrow passage through the maze.'},
+ 'obstacle-course':{name:'Obstacle course',duration:17,version:7,light:4,copy:'Navigating between obstacle pillars.'},
+ 'stair-course':{name:'Stair course',duration:20,version:7,light:6,copy:'Traversing the outdoor stair course.'},
+ 'rough-terrain':{name:'Rough terrain',duration:64,version:7,light:4,copy:'Walking and turning on uneven, leaf-covered ground.'},
  'forest-longterm':{name:'Forest longterm',duration:193,copy:'An extended forest traverse.'},
  'indoor-corridor':{name:'Indoor corridor',duration:71.366667,copy:'Walking along an indoor corridor.'},
  ramp:{name:'Ramp',duration:86,version:6,copy:'Navigation along the outdoor ramp.'}
@@ -31,28 +31,9 @@ const pairs={
 };
 function timeLabel(t){const s=Math.max(0,Math.floor(t));return `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`}
 
-// Load complete, compact files before playback. Blob URLs are fully seekable even
-// when a host cannot serve MP4 byte ranges. One clock drives each pair.
-const recordingCache=new Map();
-function loadRecording(url,onProgress=()=>{}){
- let entry=recordingCache.get(url);
- if(entry){entry.listeners.add(onProgress);onProgress(entry.progress);return entry.promise.finally(()=>entry.listeners.delete(onProgress))}
- entry={listeners:new Set([onProgress]),progress:0};recordingCache.set(url,entry);
- entry.promise=(async()=>{
-  const response=await fetch(url,{credentials:'same-origin'});
-  if(!response.ok)throw Error('Recording download failed');
-  const length=Number(response.headers.get('content-length'));
-  let blob;
-  if(response.body){
-   const reader=response.body.getReader(),chunks=[];let received=0;
-   while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);received+=value.byteLength;entry.progress=length?Math.min(99,Math.round(received/length*100)):0;entry.listeners.forEach(fn=>fn(entry.progress))}
-   blob=new Blob(chunks,{type:'video/mp4'});
-  }else blob=await response.blob();
-  entry.progress=100;entry.listeners.forEach(fn=>fn(100));entry.url=URL.createObjectURL(blob);return entry.url;
- })().catch(error=>{recordingCache.delete(url);throw error});
- return entry.promise.finally(()=>entry.listeners.delete(onProgress));
-}
-
+// The files are streamed: the browser fetches the part it plays (byte ranges), also after a jump. One clock drives each pair.
+// On a slow connection (three stops within 15 s, or a wait of 4 s) the light copies with the same times play for the rest of the visit.
+let slowConnection=false;
 class RecordingPlayer{
  constructor(prefix,videoId,errorId){
   this.prefix=prefix;this.video=document.getElementById(videoId);this.button=document.getElementById(prefix+'-play');this.range=document.getElementById(prefix+'-time');this.clock=document.getElementById(prefix+'-clock');this.speed=document.getElementById(prefix+'-speed');this.status=document.getElementById(prefix+'-status');this.error=document.getElementById(errorId);this.generation=0;this.ready=false;this.scrubbing=false;this.resumeAfterSeek=false;this.wantsPlay=false;this.startedLoad=false;this.speed.value='2';
@@ -73,6 +54,13 @@ class RecordingPlayer{
   this.video.addEventListener('ended',()=>{this.wantsPlay=false;this.button.textContent='Play';this.update()});
   this.video.addEventListener('error',()=>{if(this.startedLoad){this.error.hidden=false;this.ready=false;this.button.disabled=this.range.disabled=true;this.status.textContent='Select this recording again to retry.'}});
   this.video.addEventListener('seeked',()=>{if(!this.scrubbing)this.update()});
+  let notice,limit,flowing=false,stops=[];
+  this.video.addEventListener('waiting',()=>{
+   clearTimeout(notice);clearTimeout(limit);notice=setTimeout(()=>{if(this.wantsPlay)this.status.textContent='Buffering…'},400);limit=setTimeout(()=>this.lighten(),4000);
+   if(flowing&&!this.video.seeking){const now=performance.now();stops=[...stops.filter(t=>now-t<15000),now];if(stops.length>2)this.lighten()}
+   flowing=false;
+  });
+  for(const event of ['playing','pause','emptied'])this.video.addEventListener(event,()=>{clearTimeout(notice);clearTimeout(limit);flowing=event==='playing';if(event==='emptied')stops=[];if(this.status.textContent==='Buffering…')this.status.textContent=''});
  }
  updateSpeed(){
   if(this.prefix==='sync')document.getElementById('sync-speed-label').textContent=this.speed.value+'×';
@@ -82,8 +70,9 @@ class RecordingPlayer{
  pause(){this.wantsPlay=false;this.video.pause();this.button.textContent=this.ready?'Play':'Loading…'}
  async play(){
   if(!this.ready)return;
+  if(slowConnection&&this.heavy){this.wantsPlay=true;return this.lighten()}
   if(this.video.ended||this.video.currentTime>=this.duration-.025)this.video.currentTime=0;
-  this.wantsPlay=true;heroVideo.pause();const generation=this.generation;
+  this.wantsPlay=true;heroVideo.pause();(this===syncPlayer?galleryPlayer:syncPlayer).pause();const generation=this.generation;
   try{await this.video.play();if(generation!==this.generation||!this.wantsPlay)this.video.pause()}catch(error){if(error.name!=='AbortError'&&generation===this.generation){this.wantsPlay=false;this.button.textContent='Play';this.status.textContent='Press Play to start.'}}
  }
  beginScrub(){if(!this.ready||this.scrubbing)return;this.resumeAfterSeek=this.wantsPlay||!this.video.paused;this.scrubbing=true;this.video.pause()}
@@ -94,20 +83,27 @@ class RecordingPlayer{
   this.scrubbing=false;this.wantsPlay=false;this.video.currentTime=target;this.update();
   if(resume&&target<this.duration-.025)this.play();else this.button.textContent='Play';
  }
- prepare(url,poster,duration){
+ prepare(url,poster,duration,light){
   this.generation++;this.pause();this.video.removeAttribute('src');this.video.querySelectorAll('source').forEach(s=>s.remove());this.video.load();this.video.poster=poster;
-  this.asset=url;this.duration=duration;this.ready=false;this.startedLoad=false;this.scrubbing=false;this.range.value='0';this.range.max=String(duration);this.button.disabled=this.range.disabled=true;this.button.textContent='Loading…';this.error.hidden=true;this.status.textContent='';this.clock.textContent=`00:00 / ${timeLabel(Math.round(duration))}`;this.speed.value='2';this.updateSpeed();
+  this.asset=url;this.light=light;this.duration=duration;this.ready=false;this.startedLoad=false;this.scrubbing=false;this.range.value='0';this.range.max=String(duration);this.button.disabled=this.range.disabled=true;this.button.textContent='Loading…';this.error.hidden=true;this.status.textContent='';this.clock.textContent=`00:00 / ${timeLabel(Math.round(duration))}`;this.speed.value='2';this.updateSpeed();
  }
- async load(autoplay=false){
+ get heavy(){return Boolean(this.light)&&!this.video.currentSrc.endsWith(this.light)}
+ // The present picture stays in view until the light copy has its first one.
+ lighten(){
+  if(!this.heavy||!this.wantsPlay)return;
+  const video=this.video,from=video.currentTime;
+  if(video.readyState>1){const still=document.createElement('canvas');still.width=1280;still.height=Math.round(1280*video.videoHeight/video.videoWidth);still.getContext('2d').drawImage(video,0,0,still.width,still.height);video.poster=still.toDataURL('image/jpeg',.9)}
+  slowConnection=true;this.generation++;this.ready=this.startedLoad=false;this.load(true,from);
+ }
+ async load(autoplay=false,from=0){
   const generation=this.generation;
   if(this.startedLoad){if(autoplay)this.wantsPlay=true;if(this.ready&&autoplay)this.play();return}
   this.startedLoad=true;this.wantsPlay=autoplay;this.status.textContent='Loading recording…';
   try{
-   const url=await loadRecording(this.asset,percent=>{if(generation===this.generation)this.status.textContent=percent?`Loading recording… ${percent}%`:'Loading recording…'});
+   const ready=new Promise((resolve,reject)=>{this.video.addEventListener('loadedmetadata',resolve,{once:true});this.video.addEventListener('error',reject,{once:true})});
+   this.video.preload='auto';this.video.src=slowConnection&&this.light||this.asset;this.video.load();await ready;
    if(generation!==this.generation)return;
-   const ready=new Promise((resolve,reject)=>{this.video.addEventListener('loadeddata',resolve,{once:true});this.video.addEventListener('error',reject,{once:true})});
-   this.video.src=url;this.video.preload='auto';this.video.load();await ready;
-   if(generation!==this.generation)return;
+   if(from){this.video.currentTime=from;this.update()}
    this.ready=true;this.button.disabled=this.range.disabled=false;this.button.textContent='Play';this.status.textContent='';this.updateSpeed();
    if(this.wantsPlay)this.play();
   }catch(error){if(generation===this.generation){this.startedLoad=false;this.wantsPlay=false;this.status.textContent='Could not load the recording. Select it again to retry.';this.error.hidden=false}}
@@ -116,13 +112,13 @@ class RecordingPlayer{
 const galleryPlayer=new RecordingPlayer('demo','demo-video','video-error');
 const syncPlayer=new RecordingPlayer('sync','sync-video','sync-error');
 function selectScene(id,autoplay=true){
- const scene=scenes[id],version=scene.version||4;galleryPlayer.prepare(`assets/${id}-v${version}.mp4`,`assets/${id}-v${version}-poster.jpg`,scene.duration);
+ const scene=scenes[id],version=scene.version||4;galleryPlayer.prepare(`assets/${id}-v${version}.mp4`,`assets/${id}-v${version}-poster.jpg`,scene.duration,scene.light&&`assets/${id}-v${scene.light}.mp4`);
  document.getElementById('demo-name').textContent=scene.name;document.getElementById('demo-label').textContent=scene.name.toUpperCase();document.getElementById('demo-copy').textContent=scene.copy;galleryPlayer.video.setAttribute('aria-label',scene.name);
  document.querySelectorAll('[data-scene]').forEach(b=>{const selected=b.dataset.scene===id;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))});
  if(autoplay){syncPlayer.pause();galleryPlayer.load(true)}
 }
 function selectPair(id,load=true){
- const pair=pairs[id];syncPlayer.prepare(`assets/paired-${id}-v5.mp4`,`assets/paired-${id}-v5-poster.jpg`,pair.duration);
+ const pair=pairs[id];syncPlayer.prepare(`assets/paired-${id}-v7.mp4`,`assets/paired-${id}-v7-poster.jpg`,pair.duration,`assets/paired-${id}-v5.mp4`);
  document.getElementById('sync-name').textContent=pair.name;document.querySelectorAll('[data-sync]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sync===id)));
  if(load){galleryPlayer.pause();syncPlayer.load(false)}
 }
@@ -131,7 +127,6 @@ document.querySelectorAll('[data-sync]').forEach(button=>button.addEventListener
 selectScene('narrow-maze',false);selectPair('forest-longterm',false);
 const preparePlayers=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){(entry.target.id==='replay'?syncPlayer:galleryPlayer).load(false);preparePlayers.unobserve(entry.target)}},{rootMargin:'1000px'});
 preparePlayers.observe(document.getElementById('replay'));preparePlayers.observe(document.getElementById('demos'));
-if('requestIdleCallback' in window)requestIdleCallback(()=>syncPlayer.load(false),{timeout:1500});else setTimeout(()=>syncPlayer.load(false),500);
 
 // Muted experiment loops start together when their tab and cards are visible.
 const experimentVideos=[...document.querySelectorAll('.experiment-films video')];
