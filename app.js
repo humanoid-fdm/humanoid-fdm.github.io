@@ -19,15 +19,15 @@ const scenes={
  'obstacle-course':{name:'Obstacle course',duration:17,version:7,light:4,copy:'Navigating between obstacle pillars.'},
  'stair-course':{name:'Stair course',duration:20,version:7,light:6,copy:'Traversing the outdoor stair course.'},
  'rough-terrain':{name:'Rough terrain',duration:64,version:7,light:4,copy:'Walking and turning on uneven, leaf-covered ground.'},
- 'forest-longterm':{name:'Forest longterm',duration:193,copy:'An extended forest traverse.'},
- 'indoor-corridor':{name:'Indoor corridor',duration:71.366667,copy:'Walking along an indoor corridor.'},
- ramp:{name:'Ramp',duration:86,version:6,copy:'Navigation along the outdoor ramp.'}
+ 'forest-longterm':{name:'Forest longterm',duration:193,version:7,light:4,copy:'An extended forest traverse.'},
+ 'indoor-corridor':{name:'Indoor corridor',duration:71.366667,version:7,light:4,copy:'Walking along an indoor corridor.'},
+ ramp:{name:'Ramp',duration:86,version:7,light:6,copy:'Navigation along the outdoor ramp.'}
 };
 const pairs={
- 'forest-longterm':{name:'Forest longterm',duration:193},
- 'rough-terrain':{name:'Rough terrain',duration:64},
- 'indoor-corridor':{name:'Indoor corridor',duration:71.366667},
- ramp:{name:'Ramp',duration:88}
+ 'forest-longterm':{name:'Forest longterm',duration:193,version:8},
+ 'rough-terrain':{name:'Rough terrain',duration:64,version:7},
+ 'indoor-corridor':{name:'Indoor corridor',duration:71.366667,version:8},
+ ramp:{name:'Ramp',duration:88,version:8}
 };
 function timeLabel(t){const s=Math.max(0,Math.floor(t));return `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`}
 
@@ -112,13 +112,13 @@ class RecordingPlayer{
 const galleryPlayer=new RecordingPlayer('demo','demo-video','video-error');
 const syncPlayer=new RecordingPlayer('sync','sync-video','sync-error');
 function selectScene(id,autoplay=true){
- const scene=scenes[id],version=scene.version||4;galleryPlayer.prepare(`assets/${id}-v${version}.mp4`,`assets/${id}-v${version}-poster.jpg`,scene.duration,scene.light&&`assets/${id}-v${scene.light}.mp4`);
+ const scene=scenes[id],file=`assets/${id}-v${scene.version}`;galleryPlayer.prepare(`${file}.mp4`,`${file}-poster.jpg`,scene.duration,`assets/${id}-v${scene.light}.mp4`);
  document.getElementById('demo-name').textContent=scene.name;document.getElementById('demo-label').textContent=scene.name.toUpperCase();document.getElementById('demo-copy').textContent=scene.copy;galleryPlayer.video.setAttribute('aria-label',scene.name);
  document.querySelectorAll('[data-scene]').forEach(b=>{const selected=b.dataset.scene===id;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))});
  if(autoplay){syncPlayer.pause();galleryPlayer.load(true)}
 }
 function selectPair(id,load=true){
- const pair=pairs[id];syncPlayer.prepare(`assets/paired-${id}-v7.mp4`,`assets/paired-${id}-v7-poster.jpg`,pair.duration,`assets/paired-${id}-v5.mp4`);
+ const pair=pairs[id],file=`assets/paired-${id}-v${pair.version}`;syncPlayer.prepare(`${file}.mp4`,`${file}-poster.jpg`,pair.duration,`assets/paired-${id}-v5.mp4`);
  document.getElementById('sync-name').textContent=pair.name;document.querySelectorAll('[data-sync]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sync===id)));
  if(load){galleryPlayer.pause();syncPlayer.load(false)}
 }
